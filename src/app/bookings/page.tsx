@@ -341,7 +341,7 @@ export default function BookingsPage() {
                         </span>
                         <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-field border border-line/10">
                           <Car className="w-3.5 h-3.5 text-accent" />
-                          {vehicle.name}
+                          {b.vehicleName || vehicle.name}
                         </span>
                         {b.flightNumber && (
                           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-field border border-line/10">

@@ -64,6 +64,9 @@ export type DispatchStage =
 
 export interface ConfirmedBooking extends BookingDraft {
   reference: string;
+  vehicleName?: string;
+  vehicleModel?: string;
+  paymentStatus?: "paid";
   ownerEmail: string;
   createdAt: string;
   totalUsd: number; // stored in base CAD
