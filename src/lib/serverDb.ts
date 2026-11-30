@@ -388,3 +388,51 @@ export async function readTracking(reference: string, email: string, admin: bool
   const rows = await sql`SELECT l.latitude, l.longitude, l.accuracy, l.updated_at AS "updatedAt" FROM limo_live_locations l JOIN limo_bookings b ON b.reference = l.reference JOIN limo_drivers d ON d.id = l.driver_id JOIN limo_driver_auth a ON a.driver_id = d.id WHERE b.reference = ${reference} AND (${admin} OR b.user_email = ${email.toLowerCase()}) AND b.payload->'chauffeur'->>'driverId' = l.driver_id AND b.payload->>'status' IN ('Chauffeur Assigned', 'Chauffeur En Route', 'Chauffeur Arrived') AND d.active AND a.approved AND l.updated_at > NOW() - INTERVAL '90 seconds'`;
   return rows[0] || null;
 }
+
+export interface ManagedVehicle {
+  id: string;
+  name: string;
+  category: 'sedan' | 'suv' | 'van';
+  model: string;
+  passengers: number;
+  luggage: number;
+  baseCad: number;
+  perKmCad: number;
+  hourlyCad: number;
+  includedKm: number;
+  minHours: number;
+  taxPercent: number;
+  active: boolean;
+}
+
+async function fleetDb() {
+  const sql = await getPgClient();
+  if (!sql) throw new Error('Fleet management requires PostgreSQL');
+  await sql`CREATE TABLE IF NOT EXISTS limo_fleet_vehicles (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL,
+    model TEXT NOT NULL, passengers INTEGER NOT NULL, luggage INTEGER NOT NULL,
+    base_cents INTEGER NOT NULL, per_km_cents INTEGER NOT NULL, hourly_cents INTEGER NOT NULL,
+    active BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`;
+  await sql`ALTER TABLE limo_fleet_vehicles ADD COLUMN IF NOT EXISTS included_km INTEGER NOT NULL DEFAULT 0`;
+  await sql`ALTER TABLE limo_fleet_vehicles ADD COLUMN IF NOT EXISTS min_hours INTEGER NOT NULL DEFAULT 1`;
+  await sql`ALTER TABLE limo_fleet_vehicles ADD COLUMN IF NOT EXISTS tax_basis_points INTEGER NOT NULL DEFAULT 0`;
+  return sql;
+}
+
+export async function listManagedVehicles(): Promise<ManagedVehicle[]> {
+  const sql = await fleetDb();
+  const rows = await sql`SELECT id, name, category, model, passengers, luggage, base_cents AS "baseCents", per_km_cents AS "perKmCents", hourly_cents AS "hourlyCents", included_km AS "includedKm", min_hours AS "minHours", tax_basis_points AS "taxBasisPoints", active FROM limo_fleet_vehicles ORDER BY created_at DESC, id`;
+  return rows.map(r => ({ id: String(r.id), name: String(r.name), category: r.category as ManagedVehicle['category'], model: String(r.model), passengers: Number(r.passengers), luggage: Number(r.luggage), baseCad: Number(r.baseCents) / 100, perKmCad: Number(r.perKmCents) / 100, hourlyCad: Number(r.hourlyCents) / 100, includedKm: Number(r.includedKm), minHours: Number(r.minHours), taxPercent: Number(r.taxBasisPoints) / 100, active: Boolean(r.active) }));
+}
+
+export async function saveManagedVehicle(vehicle: ManagedVehicle): Promise<boolean> {
+  const sql = await fleetDb();
+  const base = Math.round(vehicle.baseCad * 100), perKm = Math.round(vehicle.perKmCad * 100), hourly = Math.round(vehicle.hourlyCad * 100);
+  if (!vehicle.id) {
+    await sql`INSERT INTO limo_fleet_vehicles (id, name, category, model, passengers, luggage, base_cents, per_km_cents, hourly_cents, included_km, min_hours, tax_basis_points, active) VALUES (${crypto.randomUUID()}, ${vehicle.name}, ${vehicle.category}, ${vehicle.model}, ${vehicle.passengers}, ${vehicle.luggage}, ${base}, ${perKm}, ${hourly}, ${vehicle.includedKm}, ${vehicle.minHours}, ${Math.round(vehicle.taxPercent * 100)}, ${vehicle.active})`;
+    return true;
+  }
+  const rows = await sql`UPDATE limo_fleet_vehicles SET name=${vehicle.name}, category=${vehicle.category}, model=${vehicle.model}, passengers=${vehicle.passengers}, luggage=${vehicle.luggage}, base_cents=${base}, per_km_cents=${perKm}, hourly_cents=${hourly}, included_km=${vehicle.includedKm}, min_hours=${vehicle.minHours}, tax_basis_points=${Math.round(vehicle.taxPercent * 100)}, active=${vehicle.active} WHERE id=${vehicle.id} RETURNING id`;
+  return rows.length > 0;
+}
