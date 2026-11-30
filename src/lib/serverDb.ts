@@ -214,11 +214,11 @@ export async function cancelOwnedBooking(reference: string, email: string): Prom
   if (sql) {
     const rows = await sql`UPDATE limo_bookings SET payload = jsonb_set(payload, '{status}', '"Cancelled"'::jsonb)
       WHERE reference = ${reference} AND user_email = ${owner}
-      AND payload->>'status' NOT IN ('Cancelled', 'Completed') RETURNING payload`;
+      AND payload->>'status' NOT IN ('Cancelled', 'Completed') AND COALESCE(payload->>'paymentStatus', '') <> 'paid' RETURNING payload`;
     return rows.length ? rows[0].payload as Record<string, unknown> : null;
   }
   const record = getMemStore().bookings.get(reference);
-  if (!record || record.userEmail !== owner || ["Cancelled", "Completed"].includes(String(record.payload.status))) return null;
+  if (!record || record.userEmail !== owner || record.payload.paymentStatus === "paid" || ["Cancelled", "Completed"].includes(String(record.payload.status))) return null;
   record.payload = { ...record.payload, status: "Cancelled" };
   return record.payload;
 }
@@ -345,7 +345,7 @@ export async function assignAdminDriver(reference: string, driverId: string) {
 export async function changeAdminBookingStatus(reference: string, status: string) {
   const sql = await adminDb();
   // Compare current status in the update itself, avoiding overwriting concurrent changes.
-  const rows = await sql`UPDATE limo_bookings SET payload = jsonb_set(payload, '{status}', to_jsonb(${status}::text)) WHERE reference = ${reference} AND (( ${status} = 'Chauffeur En Route' AND payload->>'status' = 'Chauffeur Assigned') OR (${status} = 'Chauffeur Arrived' AND payload->>'status' = 'Chauffeur En Route') OR (${status} = 'Completed' AND payload->>'status' = 'Chauffeur Arrived') OR (${status} = 'Cancelled' AND payload->>'status' IN ('Confirmed', 'Chauffeur Assigned', 'Chauffeur En Route', 'Chauffeur Arrived'))) RETURNING reference`;
+  const rows = await sql`UPDATE limo_bookings SET payload = jsonb_set(payload, '{status}', to_jsonb(${status}::text)) WHERE reference = ${reference} AND (( ${status} = 'Chauffeur En Route' AND payload->>'status' = 'Chauffeur Assigned') OR (${status} = 'Chauffeur Arrived' AND payload->>'status' = 'Chauffeur En Route') OR (${status} = 'Completed' AND payload->>'status' = 'Chauffeur Arrived') OR (${status} = 'Cancelled' AND COALESCE(payload->>'paymentStatus', '') <> 'paid' AND payload->>'status' IN ('Confirmed', 'Chauffeur Assigned', 'Chauffeur En Route', 'Chauffeur Arrived'))) RETURNING reference`;
   return rows.length > 0;
 }
 
@@ -435,4 +435,52 @@ export async function saveManagedVehicle(vehicle: ManagedVehicle): Promise<boole
   }
   const rows = await sql`UPDATE limo_fleet_vehicles SET name=${vehicle.name}, category=${vehicle.category}, model=${vehicle.model}, passengers=${vehicle.passengers}, luggage=${vehicle.luggage}, base_cents=${base}, per_km_cents=${perKm}, hourly_cents=${hourly}, included_km=${vehicle.includedKm}, min_hours=${vehicle.minHours}, tax_basis_points=${Math.round(vehicle.taxPercent * 100)}, active=${vehicle.active} WHERE id=${vehicle.id} RETURNING id`;
   return rows.length > 0;
+}
+
+// A payment attempt owns an immutable server-created quote and booking snapshot.
+// Pending attempts are intentionally not dispatchable bookings.
+async function paymentDb() {
+  const sql = await getPgClient();
+  if (!sql) throw new Error('Payments require PostgreSQL');
+  await sql`CREATE TABLE IF NOT EXISTS limo_payment_attempts (
+    id TEXT PRIMARY KEY, reference TEXT UNIQUE NOT NULL, user_email TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL, payload JSONB NOT NULL,
+    stripe_session_id TEXT UNIQUE, state TEXT NOT NULL DEFAULT 'pending',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), paid_at TIMESTAMPTZ
+  )`;
+  return sql;
+}
+
+export async function createPaymentAttempt(input: { id: string; reference: string; userEmail: string; amountCents: number; booking: Record<string, unknown> }) {
+  const sql = await paymentDb();
+  await sql`INSERT INTO limo_payment_attempts (id, reference, user_email, amount_cents, payload) VALUES (${input.id}, ${input.reference}, ${input.userEmail.toLowerCase()}, ${input.amountCents}, ${JSON.stringify(input.booking)}::jsonb)`;
+}
+
+export async function attachPaymentSession(id: string, sessionId: string) {
+  const sql = await paymentDb();
+  const rows = await sql`UPDATE limo_payment_attempts SET stripe_session_id=${sessionId} WHERE id=${id} AND (stripe_session_id IS NULL OR stripe_session_id=${sessionId}) RETURNING id`;
+  if (!rows.length) throw new Error('Payment session mismatch');
+}
+
+export async function recordPaidCheckout(input: { id: string; reference: string; sessionId: string; amountCents: number }) {
+  const sql = await paymentDb();
+  // One database statement makes payment recording and booking creation atomic.
+  // Re-delivery is safe; no client-provided success redirect changes payment state.
+  const rows = await sql`WITH paid AS (
+    UPDATE limo_payment_attempts SET state='paid', stripe_session_id=${input.sessionId}, paid_at=COALESCE(paid_at, NOW())
+    WHERE id=${input.id} AND reference=${input.reference} AND amount_cents=${input.amountCents}
+      AND state IN ('pending', 'paid') AND (stripe_session_id IS NULL OR stripe_session_id=${input.sessionId})
+    RETURNING reference, user_email, payload
+  ), booking AS (
+    INSERT INTO limo_bookings (reference, user_email, payload)
+    SELECT reference, user_email, jsonb_set(payload, '{paymentStatus}', to_jsonb('paid'::text)) FROM paid
+    ON CONFLICT (reference) DO NOTHING RETURNING reference
+  ) SELECT reference FROM paid`;
+  return rows.length > 0;
+}
+
+export async function getPendingPaymentAttempt(id: string, email: string) {
+  const sql = await paymentDb();
+  const rows = await sql`SELECT id, reference, user_email AS "userEmail", amount_cents AS "amountCents", stripe_session_id AS "stripeSessionId" FROM limo_payment_attempts WHERE id=${id} AND user_email=${email.toLowerCase()} AND state='pending' AND created_at > NOW() - INTERVAL '30 minutes'`;
+  return rows[0] || null;
 }

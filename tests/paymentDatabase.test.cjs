@@ -1,0 +1,28 @@
+const assert = require('node:assert/strict');
+const ts = require('typescript');
+const fs = require('node:fs');
+const Module = require('node:module');
+const { PGlite } = require('@electric-sql/pglite');
+const db = new PGlite();
+const neon = () => async (parts, ...values) => (await db.query(parts.reduce((s, p, i) => s + (i ? `$${i}` : '') + p, ''), values)).rows;
+const load = Module._load;
+Module._load = function(name, ...args) { if (name === '@neondatabase/serverless') return { neon }; return load.call(this, name, ...args); };
+const m = new Module('db-test', module); m.filename = process.cwd() + '/db-test.cjs'; m.paths = module.paths;
+m._compile(ts.transpileModule(fs.readFileSync('src/lib/serverDb.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText, m.filename);
+(async () => {
+  process.env.DATABASE_URL = 'postgres://local-test';
+  const d = m.exports;
+  const id = '00000000-0000-4000-8000-000000000001', reference = 'LB-0123456789ABCDEF';
+  await d.createPaymentAttempt({ id, reference, userEmail: 'a@example.com', amountCents: 11300, booking: { reference, status: 'Confirmed' } });
+  assert.ok(await d.getPendingPaymentAttempt(id, 'a@example.com'));
+  assert.equal(await d.getPendingPaymentAttempt(id, 'other@example.com'), null);
+  assert.equal(await d.recordPaidCheckout({ id, reference, sessionId: 'cs_test_1', amountCents: 11299 }), false);
+  assert.equal((await d.listBookingsForUser('a@example.com', false)).length, 0);
+  assert.equal(await d.recordPaidCheckout({ id, reference, sessionId: 'cs_test_1', amountCents: 11300 }), true);
+  assert.equal(await d.recordPaidCheckout({ id, reference, sessionId: 'cs_test_1', amountCents: 11300 }), true);
+  assert.equal(await d.recordPaidCheckout({ id, reference, sessionId: 'cs_test_2', amountCents: 11300 }), false);
+  const bookings = await d.listBookingsForUser('a@example.com', false);
+  assert.equal(bookings.length, 1); assert.equal(bookings[0].paymentStatus, 'paid');
+  assert.equal(await d.getPendingPaymentAttempt(id, 'a@example.com'), null);
+  await db.close(); console.log('Isolated PostgreSQL payment persistence tests passed');
+})().catch(async error => { console.error(error); await db.close(); process.exitCode = 1; });

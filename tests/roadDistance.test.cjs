@@ -1,0 +1,24 @@
+const assert = require('node:assert/strict');
+const ts = require('typescript');
+const fs = require('node:fs');
+const Module = require('node:module');
+const original = Module._load;
+Module._load = function(name, ...args) { if (name === 'server-only') return {}; return original.call(this, name, ...args); };
+const m = new Module('road-test', module); m.filename = process.cwd() + '/road-test.cjs'; m.paths = module.paths;
+m._compile(ts.transpileModule(fs.readFileSync('src/lib/roadDistance.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, m.filename);
+(async () => {
+  const getDistance = m.exports.getRoadDistance;
+  delete process.env.OPENROUTESERVICE_API_KEY;
+  await assert.rejects(getDistance('A', 'B'), /not configured/);
+  process.env.OPENROUTESERVICE_API_KEY = 'fake-test-key';
+  const feature = { geometry: { coordinates: [-79.4, 43.7] }, properties: { label: 'Toronto, Ontario, Canada', country_a: 'CAN', confidence: 0.95 } };
+  global.fetch = async url => ({ ok: true, json: async () => String(url).includes('geocode') ? { features: [feature] } : { routes: [{ summary: { distance: 12345.1 } }] } });
+  assert.equal((await getDistance('A', 'B')).distanceMetres, 12345);
+  feature.properties.confidence = 0.1;
+  await assert.rejects(getDistance('A', 'B'), /verify address/);
+  feature.properties.confidence = 0.95; feature.properties.country_a = 'USA';
+  await assert.rejects(getDistance('A', 'B'), /verify address/);
+  global.fetch = async () => ({ ok: false });
+  await assert.rejects(getDistance('A', 'B'), /unavailable/);
+  console.log('OpenRouteService mocked tests passed');
+})().catch(error => { console.error(error); process.exitCode = 1; });

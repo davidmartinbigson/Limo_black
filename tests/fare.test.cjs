@@ -1,0 +1,17 @@
+const assert = require('node:assert/strict');
+const ts = require('typescript');
+const fs = require('node:fs');
+const Module = require('node:module');
+const source = fs.readFileSync('src/lib/fare.ts', 'utf8');
+const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+const m = new Module('fare'); m._compile(compiled, 'fare.js');
+const { calculateFare } = m.exports;
+const rates = { baseCents: 10000, perKmCents: 200, hourlyCents: 9000, includedKm: 10, minHours: 2, taxBasisPoints: 1300 };
+assert.deepEqual(calculateFare(rates, { type: 'oneway', distanceMetres: 5000 }), { totalCents: 10000, subtotalCents: 8850, taxCents: 1150 });
+assert.equal(calculateFare(rates, { type: 'oneway', distanceMetres: 12500 }).totalCents, 10500);
+assert.equal(calculateFare(rates, { type: 'hourly', hours: 1 }).totalCents, 18000);
+assert.equal(calculateFare(rates, { type: 'hourly', hours: 3 }).totalCents, 27000);
+assert.throws(() => calculateFare(rates, { type: 'oneway', distanceMetres: -1 }));
+assert.throws(() => calculateFare({ ...rates, taxBasisPoints: 10001 }, { type: 'hourly', hours: 2 }));
+assert.throws(() => calculateFare({ ...rates, hourlyCents: 0 }, { type: 'hourly', hours: 2 }));
+console.log('Fare calculation tests passed');
