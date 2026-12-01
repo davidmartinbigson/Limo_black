@@ -8,5 +8,9 @@ export async function paymentUser() {
   const session = token ? await verifySessionToken(token) : null;
   if (!session) return null;
   const user = await findUserByEmail(session.email);
-  return user && user.id === session.id ? user : null;
+  if (!user || user.id !== session.id) return null;
+  // Only administrators may use checkout during the controlled trial. Public
+  // checkout requires a deliberate code change after fares and testing are ready.
+  if (user.role !== 'admin') return null;
+  return user;
 }
