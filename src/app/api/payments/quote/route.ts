@@ -15,6 +15,9 @@ export async function POST(req: Request) {
     const b = await req.json();
     const str = (x: unknown, max: number) => typeof x === 'string' && x.trim().length > 0 && x.length <= max;
     if (!str(b.vehicleId, 80) || !['oneway', 'hourly'].includes(b.rideType) || !str(b.pickup, 500) || (b.rideType === 'oneway' && !str(b.dropoff, 500)) || !/^\d{4}-\d{2}-\d{2}$/.test(b.date || '') || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(b.time || '') || !Number.isInteger(b.passengersCount) || b.passengersCount < 1 || b.passengersCount > 14 || !Number.isInteger(b.luggageCount) || b.luggageCount < 0 || b.luggageCount > 30 || (b.rideType === 'hourly' && (!Number.isInteger(b.durationHours) || b.durationHours < 1 || b.durationHours > 24)) || !str(b.firstName, 100) || !str(b.lastName, 100) || !str(b.phone, 50) || b.roundTrip || (Array.isArray(b.extraStops) && b.extraStops.some((x: unknown) => typeof x === 'string' && x.trim()))) return NextResponse.json({ error: 'Please enter valid trip details; round trips and stops require a separate request.' }, { status: 400 });
+    if (b.rideType === 'oneway' && b.pickup.trim().replace(/\s+/g, ' ').toLowerCase() === b.dropoff.trim().replace(/\s+/g, ' ').toLowerCase()) {
+      return NextResponse.json({ error: 'Pickup and destination must be different for a one-way ride. For a booking from one location, choose By the hour.' }, { status: 400 });
+    }
     const vehicle = (await listManagedVehicles()).find(v => v.id === b.vehicleId && v.active);
     if (!vehicle || b.passengersCount > vehicle.passengers || b.luggageCount > vehicle.luggage) return NextResponse.json({ error: 'Vehicle is unavailable or does not have enough capacity.' }, { status: 409 });
     const route = b.rideType === 'oneway' ? await getRoadDistance(b.pickup, b.dropoff) : null;
