@@ -7,6 +7,8 @@ const originalLoad = Module._load;
 Module._load = function(name, ...args) { if (name === 'server-only') return {}; return originalLoad.call(this, name, ...args); };
 const m = new Module('payment-test', module); m.filename = process.cwd() + '/payment-test.cjs'; m.paths = module.paths;
 m._compile(ts.transpileModule(fs.readFileSync('src/lib/stripePayments.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText, m.filename);
+assert.equal(m.exports.stripePrefillEmail('owner@limoblack.invalid'), undefined);
+assert.equal(m.exports.stripePrefillEmail('customer@example.com'), 'customer@example.com');
 const secret = 'whsec_' + 'a'.repeat(32); process.env.STRIPE_SECRET_KEY = 'sk_test_' + 'a'.repeat(32); process.env.STRIPE_WEBHOOK_SECRET = secret;
 const payload = JSON.stringify({ id: 'evt_test', type: 'checkout.session.completed', data: { object: {} } });
 const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret });

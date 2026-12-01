@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'crypto';
 import { listManagedVehicles, createPaymentAttempt, consumeLoginAttempt } from '@/lib/serverDb';
 import { paymentUser } from '@/lib/paymentRequest';
 import { calculateFare } from '@/lib/fare';
-import { getRoadDistance } from '@/lib/roadDistance';
+import { getRoadDistance, RouteVerificationError } from '@/lib/roadDistance';
 
 export async function POST(req: Request) {
   // Explicit opt-in prevents incomplete configuration from collecting live payments.
@@ -33,7 +33,7 @@ export async function POST(req: Request) {
     stage = 'save';
     await createPaymentAttempt({ id, reference, userEmail: user.email, amountCents: fare.totalCents, booking });
     return NextResponse.json({ quoteId: id, reference, amountCents: fare.totalCents, taxCents: fare.taxCents, distanceMetres, pickupLabel: route?.pickupLabel || b.pickup.trim(), dropoffLabel: route?.dropoffLabel || '', expiresInSeconds: 1800 }, { headers: { 'Cache-Control': 'no-store' } });
-  } catch {
+  } catch (error) {
     // Return only a safe diagnostic stage, never provider responses, addresses or secrets.
     const messages = {
       authorization: 'Unable to verify your session. Please try again.',
@@ -43,7 +43,8 @@ export async function POST(req: Request) {
       fare: 'Vehicle rates cannot be used to calculate this quote. Please check the rates in the admin panel.',
       save: 'The quote could not be saved. Please try again.',
     };
-    console.error(`Payment quote failed at ${stage}`);
-    return NextResponse.json({ error: messages[stage] }, { status: 503 });
+    const reason = stage === 'routing' && error instanceof RouteVerificationError ? error.reason : null;
+    console.error(`Payment quote failed at ${stage}${reason ? ` (${reason})` : ''}`);
+    return NextResponse.json({ error: reason ? `${messages[stage]} (${reason})` : messages[stage] }, { status: 503 });
   }
 }

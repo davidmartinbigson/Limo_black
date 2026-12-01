@@ -9,16 +9,16 @@ m._compile(ts.transpileModule(fs.readFileSync('src/lib/roadDistance.ts', 'utf8')
 (async () => {
   const getDistance = m.exports.getRoadDistance;
   delete process.env.OPENROUTESERVICE_API_KEY;
-  await assert.rejects(getDistance('A', 'B'), /not configured/);
+  await assert.rejects(getDistance('A', 'B'), { reason: 'configuration' });
   process.env.OPENROUTESERVICE_API_KEY = 'fake-test-key';
   const feature = { geometry: { coordinates: [-79.4, 43.7] }, properties: { label: 'Toronto, Ontario, Canada', country_a: 'CAN', confidence: 0.95 } };
   global.fetch = async url => ({ ok: true, json: async () => String(url).includes('geocode') ? { features: [feature] } : { routes: [{ summary: { distance: 12345.1 } }] } });
   assert.equal((await getDistance('A', 'B')).distanceMetres, 12345);
   feature.properties.confidence = 0.1;
-  await assert.rejects(getDistance('A', 'B'), /verify address/);
+  await assert.rejects(getDistance('A', 'B'), { reason: 'address-match' });
   feature.properties.confidence = 0.95; feature.properties.country_a = 'USA';
-  await assert.rejects(getDistance('A', 'B'), /verify address/);
+  await assert.rejects(getDistance('A', 'B'), { reason: 'address-match' });
   global.fetch = async () => ({ ok: false });
-  await assert.rejects(getDistance('A', 'B'), /unavailable/);
+  await assert.rejects(getDistance('A', 'B'), { reason: 'geocoding-service' });
   console.log('OpenRouteService mocked tests passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
