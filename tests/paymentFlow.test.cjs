@@ -34,6 +34,8 @@ function importTS(file) {
   await store.saveManagedVehicle({ id:'', name:'Test Sedan', model:'Sedan', category:'sedan', passengers:3, luggage:2, baseCad:100, perKmCad:2, hourlyCad:90, includedKm:10, minHours:2, taxPercent:13, active:true });
   const vehicleId = (await store.listManagedVehicles())[0].id;
   const post = (url, body, headers = {}) => new Request(`https://example.com/${url}`, { method:'POST', headers: { 'content-type':'application/json', ...headers }, body:JSON.stringify(body) });
+  const sameRoute = await quoteRoute.POST(post('quote', { vehicleId, rideType:'oneway', pickup:'Airport', dropoff:'  AIRPORT  ', date:'2028-01-01', time:'12:00', passengersCount:2, luggageCount:1, firstName:'Test', lastName:'Customer', phone:'123' }));
+  assert.equal(sameRoute.status, 400); assert.match((await sameRoute.json()).error, /must be different/);
   const quoteRes = await quoteRoute.POST(post('quote', { vehicleId, rideType:'oneway', pickup:'A', dropoff:'B', date:'2028-01-01', time:'12:00', passengersCount:2, luggageCount:1, firstName:'Test', lastName:'Customer', phone:'123', totalUsd:0 }));
   assert.equal(quoteRes.status, 200); const quote = await quoteRes.json();
   assert.equal(quote.amountCents, 11000); // never trusts the submitted total

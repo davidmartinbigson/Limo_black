@@ -25,7 +25,12 @@ export default function PaymentBookingPage() {
   }, []);
   function change(patch: Parameters<typeof updateDraft>[0]) { setQuote(null); updateDraft(patch); }
   async function getQuote(e: React.FormEvent) {
-    e.preventDefault(); setQuote(null); setBusy(true); setError('');
+    e.preventDefault(); setQuote(null); setError('');
+    if (draft.rideType === 'oneway' && draft.pickup.trim() && draft.pickup.trim().replace(/\s+/g, ' ').toLowerCase() === draft.dropoff.trim().replace(/\s+/g, ' ').toLowerCase()) {
+      setError('Pickup and destination must be different for a one-way ride. For a booking from one location, choose By the hour.');
+      return;
+    }
+    setBusy(true);
     try {
       const res = await fetch('/api/payments/quote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...draft, vehicleId }) });
       const data = await res.json(); if (!res.ok) throw new Error(data.error || 'Unable to calculate quote.'); setQuote(data);
